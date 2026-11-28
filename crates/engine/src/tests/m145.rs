@@ -325,14 +325,36 @@ fn the_old_cache_budgets_are_dropped_from_saved_settings() {
 fn caches_have_no_limit_of_their_own_below_the_budget() {
     use crate::prefs::{MemoryBudget, WEB_LAYER_CACHE, WEB_MEDIA_CACHE, WEB_MEMORY_BUDGET, WEB_PREVIEW_CACHE};
     let b = |bytes: usize| MemoryBudget { bytes, installed: None, reduced: false };
-    let desktop = b(40 << 30).caps(false);
+    let desktop = b(40 << 30).caps(false, false);
     assert_eq!((desktop.layer, desktop.footage, desktop.preview), (40 << 30, 40 << 30, 40 << 30));
-    let web = b(WEB_MEMORY_BUDGET as usize).caps(true);
+    let web = b(WEB_MEMORY_BUDGET as usize).caps(true, false);
     assert_eq!((web.layer as u64, web.footage as u64, web.preview as u64), (WEB_LAYER_CACHE, WEB_MEDIA_CACHE, WEB_PREVIEW_CACHE));
     assert_eq!(WEB_PREVIEW_CACHE, 3 << 30, "the RAM preview keeps its budget");
     const { assert!(WEB_MEMORY_BUDGET <= 3584 << 20 && WEB_MEMORY_BUDGET >= WEB_PREVIEW_CACHE) };
-    let small = b(100 << 20).caps(true);
+    let small = b(100 << 20).caps(true, false);
     assert_eq!((small.layer, small.footage, small.preview), (100 << 20, 100 << 20, 100 << 20));
+}
+
+/// Android shares unified RAM with the GPU and the low-memory killer: the budget and the caps are
+/// mobile sized, and a tablet's free RAM scales them down, not the desktop reserve.
+#[test]
+fn android_cache_budgets_cap_for_mobile_ram() {
+    use crate::prefs::{ANDROID_LAYER_CACHE, ANDROID_MEDIA_CACHE, ANDROID_MEMORY_BUDGET, ANDROID_PREVIEW_CACHE, Prefs};
+    use crate::sysinfo::SysMemory;
+    let p = Prefs::default();
+    let unknown = p.memory_budget_platform(None, false, false, true);
+    assert_eq!(unknown.bytes as u64, ANDROID_MEMORY_BUDGET);
+    let caps = unknown.caps(false, true);
+    assert_eq!((caps.layer as u64, caps.footage as u64, caps.preview as u64), (ANDROID_LAYER_CACHE, ANDROID_MEDIA_CACHE, ANDROID_PREVIEW_CACHE));
+    // A 6 GiB tablet with 2.4 GiB available keeps the caches within half of what is free.
+    let tablet = SysMemory { total: 6 << 30, available: 2400 << 20 };
+    let b = p.memory_budget_platform(Some(tablet), false, false, true);
+    assert!(b.bytes as u64 <= 1200 << 20, "{b:?}");
+    assert!(b.bytes as u64 <= (6u64 << 30) / 3, "{b:?}");
+    // The desktop rule (reserve + headroom) does not apply on Android: on a big tablet whose
+    // free RAM is ample the mobile budget is still the smaller one.
+    let big = SysMemory { total: 16 << 30, available: 12 << 30 };
+    assert!(p.memory_budget_platform(Some(big), false, false, true).bytes < p.memory_budget_platform(Some(big), false, false, false).bytes);
 }
 
 #[test]

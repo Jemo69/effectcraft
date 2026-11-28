@@ -24,7 +24,7 @@ impl EffectcraftApp {
         self.ui.viewer.fast_preview = p.previews.fast_previews;
         // No limit of its own below the common budget on the desktop, the browser's cap there:
         // the memory accountant keeps it (#3298).
-        self.frames.set_budget(self.session.memory_budget().caps(cfg!(target_arch = "wasm32")).preview);
+        self.frames.set_budget(self.session.memory_budget().caps(cfg!(target_arch = "wasm32"), cfg!(target_os = "android")).preview);
     }
 
     /// Change settings from the UI (applied next frame and saved).

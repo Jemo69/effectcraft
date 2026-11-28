@@ -50,7 +50,7 @@ const MAX_KEEPERS: usize = 64;
 /// video memory there is: allocation pressure halves the budget (to [`MIN_GPU_BUDGET`])
 /// and the frame renders on the CPU (#106). One burst is counted once; successful GPU
 /// renders gradually restore the budget after pressure subsides.
-const GPU_BUDGET: usize = 1 << 30;
+const GPU_BUDGET: usize = if cfg!(target_os = "android") { 256 << 20 } else { 1 << 30 };
 const MIN_GPU_BUDGET: usize = 64 << 20;
 const GPU_PRESSURE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
 const GPU_RECOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);

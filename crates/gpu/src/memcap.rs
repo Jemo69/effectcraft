@@ -44,6 +44,13 @@ const UPLOAD_ENV: &str = "EFFECTCRAFT_GPU_UPLOAD_MB";
 /// The upload cache budget when the card's memory is not known (the default cap leaves room for it).
 const UPLOAD_DEFAULT: u64 = GIB + GIB / 2;
 
+/// The upload cache budget on Android, whose GPUs share the device's RAM (see [`UPLOAD_DEFAULT`]).
+const ANDROID_UPLOAD: u64 = 256 << 20;
+
+/// The allocator cap on Android: unified RAM is shared with the system and other apps, so the
+/// desktop defaults are too generous.
+const ANDROID_MEMCAP: u64 = 512 << 20;
+
 pub(crate) struct MemCap {
     cap: u64,
     /// Bytes of uploaded layer textures to keep (see [`upload_budget`]).
@@ -75,7 +82,12 @@ impl MemCap {
     }
 
     fn from_envs(cap_var: Option<&str>, upload_var: Option<&str>, device_type: wgpu::DeviceType, vram: Option<u64>) -> MemCap {
+        let android = cfg!(target_os = "android");
         let mut upload = upload_budget(upload_var, vram);
+        if android && upload_var.is_none() {
+            // A mobile GPU reads straight from the shared RAM the system is also using.
+            upload = upload.min(ANDROID_UPLOAD);
+        }
         // An explicit cap is the user's: it does not grow with the cache, so a default budget is
         // kept at most at the larger of half the cap and the former fixed 1.5 GiB (it is never
         // raised, and a smaller default stays as it is); an explicit budget stays.
@@ -88,7 +100,7 @@ impl MemCap {
                 cap
             }
             None => {
-                let cap = default_cap_for(device_type, vram, upload);
+                let cap = if android { ANDROID_MEMCAP } else { default_cap_for(device_type, vram, upload) };
                 if let Some(v) = cap_var {
                     log::warn!(target: "effectcraft_gpu", "{MEMCAP_ENV}={v:?} is not a whole number of MiB that fits in 64 bits: using {} MiB", cap / MIB);
                 }

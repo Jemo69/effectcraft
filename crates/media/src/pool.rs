@@ -692,6 +692,22 @@ struct Inner {
     /// OpenEXR footage (by path) whose channels effects read (EXtractoR, Cryptomatte, the 3D
     /// Channel effects): its pictures come from the same cached decode (#474).
     aux_footage: Mutex<AuxFootage>,
+    /// One bounded read-ahead worker, so sequential playback does not spawn an OS thread per
+    /// frame (mobile devices pay far more for thread churn than desktops do).
+    #[cfg(not(target_arch = "wasm32"))]
+    prefetch_tx: OnceLock<std::sync::mpsc::SyncSender<PrefetchJob>>,
+}
+
+/// A decode the read-ahead worker runs ([`Inner::prefetch_tx`]).
+#[cfg(not(target_arch = "wasm32"))]
+struct PrefetchJob {
+    inner: Arc<Inner>,
+    footage: Footage,
+    t: Tick,
+    size: Option<(u32, u32)>,
+    float: FloatCurve,
+    q8: bool,
+    since: u64,
 }
 
 /// [`Inner::gate`].
@@ -852,6 +868,8 @@ impl MediaPool {
                 conform_failed: Mutex::default(),
                 problems: Mutex::default(),
                 aux_footage: Mutex::default(),
+                #[cfg(not(target_arch = "wasm32"))]
+                prefetch_tx: OnceLock::new(),
             }),
         }
     }
@@ -1667,12 +1685,20 @@ impl Inner {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn prefetch(self: &Arc<Self>, footage: &Footage, t: Tick, size: Option<(u32, u32)>, float: FloatCurve, q8: bool, since: u64) {
-        let (me, f) = (self.clone(), footage.clone());
-        self.prefetched.fetch_add(1, Ordering::Relaxed);
-        // A plain thread, not a rayon job: it waits for the decode.
-        std::thread::spawn(move || {
-            let _ = me.frame_px(&f, t, false, size, float, q8, None, Some(since));
+        let tx = self.prefetch_tx.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<PrefetchJob>(2);
+            let _ = std::thread::Builder::new().name("ec-media-prefetch".into()).spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    let _ = Inner::frame_px(&job.inner, &job.footage, job.t, false, job.size, job.float, job.q8, None, Some(job.since));
+                }
+            });
+            tx
         });
+        // A full queue means the decoder is behind: drop the read-ahead rather than block the
+        // renderer.
+        if tx.try_send(PrefetchJob { inner: self.clone(), footage: footage.clone(), t, size, float, q8, since }).is_ok() {
+            self.prefetched.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     #[cfg(target_arch = "wasm32")]

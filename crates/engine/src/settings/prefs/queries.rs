@@ -49,12 +49,26 @@ impl Prefs {
     /// Low on Memory** is on, and never below [`MIN_MEMORY_BUDGET`]. `mem` = the system's memory
     /// (`None` = unknown: [`FALLBACK_MEMORY_BUDGET`], in the browser [`WEB_MEMORY_BUDGET`]).
     pub fn memory_budget(&self, mem: Option<crate::sysinfo::SysMemory>, low: bool) -> MemoryBudget {
+        self.memory_budget_platform(mem, low, cfg!(target_arch = "wasm32"), cfg!(target_os = "android"))
+    }
+
+    /// [`Prefs::memory_budget`] with the platform flags explicit, so the browser's and Android's
+    /// budgets can be tested on the desktop.
+    pub(crate) fn memory_budget_platform(&self, mem: Option<crate::sysinfo::SysMemory>, low: bool, web: bool, android: bool) -> MemoryBudget {
         let installed = mem.map(|m| m.total).filter(|t| *t > 0);
         let reserved = u64::from(self.memory.ram_reserved_gb) << 30;
         let mut bytes = match installed {
+            // Android shares unified RAM with the GPU and the low-memory killer: the budget is half
+            // of what the system can hand out and never more than a third of its RAM, instead of
+            // the desktop reserve and headroom.
+            Some(total) if android => {
+                let available = mem.map_or(total, |m| m.available.max(1));
+                (available / 2).min(total / 3).max(MIN_MEMORY_BUDGET)
+            }
             // u128: `room × percent` cannot overflow.
             Some(total) => u64::try_from(u128::from(total.saturating_sub(reserved)) * u128::from(MEMORY_HEADROOM_PERCENT) / 100).unwrap_or(u64::MAX),
-            None if cfg!(target_arch = "wasm32") => WEB_MEMORY_BUDGET,
+            None if web => WEB_MEMORY_BUDGET,
+            None if android => ANDROID_MEMORY_BUDGET,
             None => FALLBACK_MEMORY_BUDGET,
         };
         let reduced = installed.is_some() && low && self.memory.reduce_cache_when_low;
@@ -204,6 +218,19 @@ pub const WEB_MEMORY_BUDGET: u64 = 3584 << 20;
 /// The most the RAM preview frames hold in the browser, inside the common budget (as before).
 pub const WEB_PREVIEW_CACHE: u64 = 3 << 30;
 
+/// The caches' budget on Android while the installed RAM is unknown: tablets share unified RAM
+/// with the GPU and Android's low-memory killer, so the desktop fallback is far too generous.
+pub const ANDROID_MEMORY_BUDGET: u64 = 768 << 20;
+
+/// The most the layer cache holds on Android, inside the common budget.
+pub const ANDROID_LAYER_CACHE: u64 = 256 << 20;
+
+/// The most the footage frame cache holds on Android (see [`ANDROID_LAYER_CACHE`]).
+pub const ANDROID_MEDIA_CACHE: u64 = 256 << 20;
+
+/// The most the RAM preview frames hold on Android (see [`ANDROID_LAYER_CACHE`]).
+pub const ANDROID_PREVIEW_CACHE: u64 = 512 << 20;
+
 /// The least the caches share, however little RAM is left after the reserve: 192 MB, three times
 /// the smallest budget one cache had before they became one.
 pub const MIN_MEMORY_BUDGET: u64 = 192 << 20;
@@ -222,10 +249,16 @@ pub struct MemoryBudget {
 impl MemoryBudget {
     /// What each big cache may hold by itself within the budget: on the desktop all of it (no
     /// cache has a share of its own, the memory accountant decides what is kept), in the browser
-    /// (`web`) also [`WEB_LAYER_CACHE`], [`WEB_MEDIA_CACHE`] and [`WEB_PREVIEW_CACHE`].
-    pub fn caps(&self, web: bool) -> CacheCaps {
-        let cap = |c: u64| if web { usize::try_from(c).unwrap_or(usize::MAX).min(self.bytes) } else { self.bytes };
-        CacheCaps { layer: cap(WEB_LAYER_CACHE), footage: cap(WEB_MEDIA_CACHE), preview: cap(WEB_PREVIEW_CACHE) }
+    /// (`web`) also [`WEB_LAYER_CACHE`], [`WEB_MEDIA_CACHE`] and [`WEB_PREVIEW_CACHE`], on Android
+    /// [`ANDROID_LAYER_CACHE`], [`ANDROID_MEDIA_CACHE`] and [`ANDROID_PREVIEW_CACHE`].
+    pub fn caps(&self, web: bool, android: bool) -> CacheCaps {
+        let ceil = |c: u64| usize::try_from(c).unwrap_or(usize::MAX).min(self.bytes);
+        let cap = |c: u64| if web || android { ceil(c) } else { self.bytes };
+        if android {
+            CacheCaps { layer: cap(ANDROID_LAYER_CACHE), footage: cap(ANDROID_MEDIA_CACHE), preview: cap(ANDROID_PREVIEW_CACHE) }
+        } else {
+            CacheCaps { layer: cap(WEB_LAYER_CACHE), footage: cap(WEB_MEDIA_CACHE), preview: cap(WEB_PREVIEW_CACHE) }
+        }
     }
 }
 

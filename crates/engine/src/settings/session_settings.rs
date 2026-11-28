@@ -116,7 +116,7 @@ impl Session {
     /// headless session's footage cap ([`Session::footage_cap`]).
     pub fn apply_cache_budgets(&mut self) {
         let b = self.memory_budget();
-        let caps = b.caps(cfg!(target_arch = "wasm32"));
+        let caps = b.caps(cfg!(target_arch = "wasm32"), cfg!(target_os = "android"));
         self.layer_cache.set_budget(caps.layer);
         self.footage.set_cache_budget(self.footage_cap.map_or(caps.footage, |cap| cap.min(caps.footage)));
         let accountant = effectcraft_render::memory::Accountant::global();
@@ -143,7 +143,7 @@ impl Session {
     /// In the browser each gets half the layer cache's cap, so the two together keep it.
     pub fn export_cache_budget(&self) -> usize {
         let web = cfg!(target_arch = "wasm32");
-        let layer = self.memory_budget().caps(web).layer;
+        let layer = self.memory_budget().caps(web, cfg!(target_os = "android")).layer;
         if web { layer / 2 } else { layer }
     }
 
