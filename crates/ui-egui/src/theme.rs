@@ -106,6 +106,9 @@ pub struct Tokens {
     pub gap: f32,
     pub tab_h: f32,
     pub row_h: f32,
+    /// Touch input (Android tablets): rows, tabs and gaps are sized for a finger, and
+    /// [`apply_visuals`] raises the minimum control size and the interface text sizes.
+    pub touch: bool,
     /// Settings ▸ Appearance ▸ Use Gradients: panel tab strips and buttons get a soft vertical
     /// gradient (off: flat fills).
     pub gradients: bool,
@@ -210,9 +213,10 @@ impl Tokens {
             gap: 4.0,
             tab_h: 30.0,
             row_h: 19.0,
+            touch: cfg!(target_os = "android"),
             gradients: true,
         };
-        match kind {
+        let mut t = match kind {
             ThemeKind::Dark => dark,
             ThemeKind::Darker => Tokens {
                 app_bg: Color32::from_rgb(0x08, 0x08, 0x08),
@@ -265,7 +269,17 @@ impl Tokens {
                 expr_text: Color32::from_rgb(0xa3, 0x34, 0x17),
                 ..dark
             },
+        };
+        if t.touch {
+            // A finger needs more room than a mouse: About 44 logical pixels per tab and 34 per
+            // list row is the smallest size that hits reliably on a tablet.
+            t.row_h = 34.0;
+            t.tab_h = 44.0;
+            t.gap = 8.0;
+            t.radius = 8.0;
+            t.radius_sm = 5.0;
         }
+        t
     }
 
     pub fn mono(size: f32) -> FontId {
@@ -646,23 +660,31 @@ pub fn apply_visuals(ctx: &egui::Context, t: &Tokens) {
     v.widgets.open.weak_bg_fill = t.hover;
     // egui keeps one style per light/dark theme and picks it by its theme preference (see
     // [`theme_preference`]); both get ours, so whichever it picks, egui's defaults never show.
+    // Touch targets: egui's defaults are mouse-sized. Everything a panel builds from `ui`
+    // (buttons, checkboxes, combo boxes, text fields) at least this tall and this far apart.
+    let touch = t.touch;
+    let (glyph, small, heading, mono) = if touch { (15.0, 13.0, 18.0, 14.0) } else { (12.0, 11.0, 15.0, 12.0) };
     ctx.all_styles_mut(|s| {
         s.visuals = v.clone();
-        s.spacing.item_spacing = egui::vec2(6.0, 4.0);
-        s.spacing.button_padding = egui::vec2(8.0, 3.0);
-        s.spacing.interact_size.y = 22.0;
-        s.spacing.menu_margin = egui::Margin::same(5);
+        s.spacing.item_spacing = if touch { egui::vec2(10.0, 8.0) } else { egui::vec2(6.0, 4.0) };
+        s.spacing.button_padding = if touch { egui::vec2(12.0, 7.0) } else { egui::vec2(8.0, 3.0) };
+        s.spacing.interact_size.y = if touch { 36.0 } else { 22.0 };
+        s.spacing.menu_margin = egui::Margin::same(if touch { 8 } else { 5 });
         // Scroll bars always show (egui's float in only over the list), so long menus and lists
         // can be dragged without a mouse wheel or touchpad (#269).
         s.spacing.scroll = egui::style::ScrollStyle::solid();
         // The handle takes the text colour: the fill it would otherwise get is the colour of its
         // track (both are the field background), which left it invisible until hovered.
         s.spacing.scroll.foreground_color = true;
-        s.text_styles.insert(TextStyle::Body, FontId::new(12.0, FontFamily::Proportional));
-        s.text_styles.insert(TextStyle::Button, FontId::new(12.0, FontFamily::Proportional));
-        s.text_styles.insert(TextStyle::Small, FontId::new(11.0, FontFamily::Proportional));
-        s.text_styles.insert(TextStyle::Heading, FontId::new(15.0, FontFamily::Name("semibold".into())));
-        s.text_styles.insert(TextStyle::Monospace, FontId::new(12.0, FontFamily::Monospace));
+        if touch {
+            // Wide enough to drag with a finger.
+            s.spacing.scroll.bar_width = 14.0;
+        }
+        s.text_styles.insert(TextStyle::Body, FontId::new(glyph, FontFamily::Proportional));
+        s.text_styles.insert(TextStyle::Button, FontId::new(glyph, FontFamily::Proportional));
+        s.text_styles.insert(TextStyle::Small, FontId::new(small, FontFamily::Proportional));
+        s.text_styles.insert(TextStyle::Heading, FontId::new(heading, FontFamily::Name("semibold".into())));
+        s.text_styles.insert(TextStyle::Monospace, FontId::new(mono, FontFamily::Monospace));
         s.animation_time = 0.1;
     });
 }

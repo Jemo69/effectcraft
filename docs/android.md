@@ -62,12 +62,24 @@ emulator down with it, while its GL path runs them. `<internal data>/EffectCraft
 emulator's OpenGL ES 3.0 SwiftShader) also switches the compositor to the CPU renderer, which is
 the same fallback an old desktop GPU gets.
 
-**Input.** Touch is egui's pointer: tap to click, drag to scrub and to move layers. The soft
-keyboard shows when a text field is focused: egui's `TextEdit` reports IME interest, egui-winit
-forwards it to `Window::set_ime_allowed`, and winit 0.30's Android backend calls
-`AndroidApp::show_soft_input` (`"On Android, the soft keyboard can now be shown using
-Window::set_ime_allowed"`, winit 0.30 changelog). A hardware keyboard still works where one
-is attached.
+**Input.** Touch is egui's pointer: tap to click, drag to scrub and to move layers. The
+interface is sized for a finger where it runs on Android (`Tokens::touch`, set from the target
+in `effectcraft_ui_egui::theme`): list rows and dock tabs are taller, buttons, check boxes,
+sliders, combo boxes and text fields are at least 36 logical pixels tall with wider padding,
+spacing and scroll bars grow, and the interface text is larger. Desktop builds keep the
+After Effects-like density. The soft keyboard shows when a text field is focused: egui's
+`TextEdit` reports IME interest, egui-winit forwards it to `Window::set_ime_allowed`, and winit
+0.30's Android backend calls `AndroidApp::show_soft_input` (`"On Android, the soft keyboard can
+now be shown using Window::set_ime_allowed"`, winit 0.30 changelog). A hardware keyboard still
+works where one is attached.
+
+**Memory.** Android shares unified RAM with the GPU and the system's low-memory killer, so the
+settings' cache budget follows the mobile rule in `Prefs::memory_budget`: half of the memory the
+system can hand out, never more than a third of the device's RAM, with the layer, footage and
+preview caches capped at 256 MB, 256 MB and 512 MB. The GPU's upload cache and allocator cap are
+256 MB and 512 MB, the texture pool 128 MB and the viewer's GPU frame budget 256 MB. The Footage
+panel decodes off the UI thread, and the media pool keeps one bounded read-ahead worker instead
+of an OS thread per frame, so playback does not freeze touch input.
 
 ## Known gaps (first slice)
 
@@ -75,12 +87,13 @@ is attached.
   `Download`/`Movies`/`DCIM`/`Pictures`/`Recordings` shortcuts when readable. The manifest
   declares `READ_MEDIA_VIDEO`, `READ_MEDIA_IMAGES`, `READ_MEDIA_AUDIO`, and
   `READ_EXTERNAL_STORAGE` (API ≤ 32). It wires `Hooks::file_dialog_async` for command dialogs
-  only. The blocking pickers used by Settings paths, Render Queue output and script
-  import/export are not wired, so those controls stay unsupported on Android; commands remain
-  drivable over the control channel with explicit `paths`/`path` parameters. There is no system
-  picker or in-app runtime permission prompt yet (those need Java/JNI), so on Android 11+
-  grant Photos and videos access in Android App Settings or copy the file into the app's
-  folder and pick it there.
+  and for the scripts' `File.openDialog`/`File.saveDialog`/`Folder.selectDialog` requests, which
+  open at the folder they name and filter by their extensions. The blocking pickers used by
+  Settings paths, Render Queue output and script import/export are not wired, so those controls
+  stay unsupported on Android; commands remain drivable over the control channel with explicit
+  `paths`/`path` parameters. There is no system picker or in-app runtime permission prompt yet
+  (those need Java/JNI), so on Android 11+ grant Photos and videos access in Android App
+  Settings or copy the file into the app's folder and pick it there.
 - **Browser labels** are English strings: `effectcraft-ui-egui` keeps its translation lookup
   private to the crate, so this first slice does not route them through the language catalog.
 - **Preview audio**: wired through cpal/AAudio (API 26+); untested on a physical tablet, and
