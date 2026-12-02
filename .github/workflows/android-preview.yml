@@ -30,7 +30,7 @@ jobs:
 
       - name: Android NDK
         run: |
-          ndk="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)"
+          ndk="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
 
@@ -59,7 +59,7 @@ jobs:
 
       - name: Verify APKs
         run: |
-          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          bt="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           for triple in aarch64-linux-android x86_64-linux-android; do
             apk="target/release/apk/effectcraft-$triple.apk"
             "$bt/apksigner" verify --print-certs "$apk"
