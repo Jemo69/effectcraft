@@ -1,0 +1,105 @@
+name: Android preview release
+
+# Every push to main builds the tablet APKs on a GitHub runner and publishes them as a
+# pre-release. The build is the gate: a failed build publishes nothing, and a successful one is
+# always a pre-release (signed with the Android debug keystore, for sideloading only).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Build and publish APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Android NDK
+        run: |
+          ndk="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+
+      # `cargo xtask android` shells out to cargo-apk and signs with the debug keystore the
+      # runner does not have; the standard Android debug identity is what the task expects
+      # (`--ks-pass pass:android`).
+      - name: cargo-apk and debug keystore
+        run: |
+          cargo install cargo-apk --locked
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -v \
+            -keystore "$HOME/.android/debug.keystore" \
+            -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Version
+        id: version
+        run: echo "version=$(cargo xtask version)" >> "$GITHUB_OUTPUT"
+
+      - name: Build arm64 APK
+        run: cargo xtask android --release --target aarch64-linux-android
+
+      - name: Build x86_64 APK
+        run: cargo xtask android --release --target x86_64-linux-android
+
+      - name: Verify APKs
+        run: |
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          for triple in aarch64-linux-android x86_64-linux-android; do
+            apk="target/release/apk/effectcraft-$triple.apk"
+            "$bt/apksigner" verify --print-certs "$apk"
+            "$bt/zipalign" -c -p 4 "$apk"
+          done
+
+      - name: Checksums
+        run: |
+          cd target/release/apk
+          sha256sum effectcraft-aarch64-linux-android.apk effectcraft-x86_64-linux-android.apk | tee SHA256SUMS.txt
+
+      - name: Publish pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}-android-preview.${{ github.run_number }}
+          name: EffectCraft Android — Preview ${{ github.run_number }} (v${{ steps.version.outputs.version }})
+          prerelease: true
+          generate_release_notes: false
+          files: |
+            target/release/apk/effectcraft-aarch64-linux-android.apk
+            target/release/apk/effectcraft-x86_64-linux-android.apk
+            target/release/apk/SHA256SUMS.txt
+          body: |
+            Optimized Android **release** preview APKs (signed with the Android debug keystore
+            for sideloading, not Play Store distribution).
+
+            Built by GitHub Actions from `${{ github.sha }}` on `main`.
+
+            ## Install
+
+            ```sh
+            adb install -r effectcraft-aarch64-linux-android.apk   # arm64 device / tablet
+            adb install -r effectcraft-x86_64-linux-android.apk    # x86_64 emulator
+            ```
+
+            > **Note (Android 11+):** After installing, grant **Photos and videos** (and
+            > **Music and audio** if needed) in Android **Settings → Apps → EffectCraft →
+            > Permissions** to browse shared `Movies` / `DCIM` / `Download` folders from the
+            > in-app browser.
+
+            ## Checksums
+
+            `SHA256SUMS.txt` is attached to this release.
